@@ -155,7 +155,7 @@ export function getFiveYearDateRange() {
 
 /**
  * Process historical data based on timeframe
- * @param {Array} dailyCandles - Raw daily candles from Dhan API
+ * @param {Array} dailyCandles - Raw daily candles from the market data API
  * @param {string} timeframe - "1D", "1W", or "1M"
  * @returns {Array} Processed candles
  */

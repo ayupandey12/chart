@@ -7,16 +7,20 @@ import { fetchIntraday, fetchHistorical, fetchQuote, resolveYahooSymbol } from "
 import { processHistoricalData, getFiveYearDateRange } from "./candleAggregation.js";
 
 const app = express();
+const corsOrigin = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean)
+  : "*";
+
 app.use(express.json());
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN || "*"
+    origin: corsOrigin
   })
 );
 
 const httpServer = createServer(app);
 const io = new SocketIO(httpServer, {
-  cors: { origin: process.env.CORS_ORIGIN || "*" }
+  cors: { origin: corsOrigin }
 });
 
 const PORT = process.env.PORT || 5000;

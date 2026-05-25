@@ -12,7 +12,7 @@ function formatDate(date: Date): string {
   return date.toISOString().split("T")[0];
 }
 
-// Timeframe options (Dhan API limits + 5-year historical data)
+// Timeframe options (Yahoo Finance limits + 5-year historical data)
 const timeframes = [
   { label: "1m", value: "1m", interval: "1", days: 30, endpoint: "intraday" },
   { label: "5m", value: "5m", interval: "5", days: 60, endpoint: "intraday" },
@@ -39,7 +39,7 @@ function getChartConfig(timeframe: string) {
   const today = new Date();
   let fromDate = new Date(today);
 
-  // For intraday: always use exactly 90 days (Dhan API limit)
+  // For intraday: use each Yahoo interval's available lookback.
   // For historical: use 5 years for 1D, 1W, 1M
   if (config.endpoint === "intraday") {
     fromDate.setDate(today.getDate() - config.days);
@@ -204,12 +204,31 @@ function aggregateMonthlyCandles(dailyCandles: any[]) {
   return months;
 }
 
+function formatPrice(value: number | null | undefined): string {
+  if (!Number.isFinite(Number(value))) return "Loading...";
+  return Number(value).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function formatSigned(value: number | null | undefined, suffix = ""): string {
+  if (!Number.isFinite(Number(value))) return "";
+  const number = Number(value);
+  const sign = number >= 0 ? "+" : "";
+  return `${sign}${number.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}${suffix}`;
+}
+
 
 
 export default function App() {
   // Single timeframe control (combines interval + optimal range)
   const [timeframe, setTimeframe] = useState("5m"); // Default 5-minute
-  const [seriesData, setSeriesData] = useState([]); // candlestick array
+  const [seriesData, setSeriesData] = useState<any[]>([]); // candlestick array
+  const [quote, setQuote] = useState<any>(null);
   const [socketConnected, setSocketConnected] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("light"); // Theme state - default to light
 
@@ -243,8 +262,39 @@ export default function App() {
   // Ref to store the latest refresh function to avoid useEffect dependency issues
   const refreshFunctionRef = useRef(null); // whether more data exists
 
-  // symbol: use the Dhan securityId string for NIFTY index
-  const symbol = "13";
+  // Yahoo Finance symbol for NIFTY 50.
+  const symbol = "^NSEI";
+
+  const updateQuoteFromResponse = (data: any) => {
+    const meta = data?.meta;
+    const price = Number(meta?.regularMarketPrice);
+    if (!Number.isFinite(price)) return;
+
+    setQuote({
+      price,
+      previousClose: Number(meta?.previousClose),
+      regularMarketTime: Number(meta?.regularMarketTime),
+      symbol: meta?.symbol || symbol,
+      currency: meta?.currency || "INR"
+    });
+  };
+
+  const latestCandle = seriesData.length > 0 ? seriesData[seriesData.length - 1] : null;
+  const displayPrice = Number.isFinite(Number(quote?.price))
+    ? Number(quote.price)
+    : latestCandle
+      ? Number(latestCandle.close)
+      : null;
+  const previousClose = Number.isFinite(Number(quote?.previousClose))
+    ? Number(quote.previousClose)
+    : seriesData.length > 1
+      ? Number(seriesData[seriesData.length - 2].close)
+      : null;
+  const priceChange =
+    displayPrice !== null && previousClose !== null ? displayPrice - previousClose : null;
+  const priceChangePercent =
+    priceChange !== null && previousClose ? (priceChange / previousClose) * 100 : null;
+  const priceColor = priceChange === null || priceChange >= 0 ? "#22c55e" : "#ef4444";
 
   // Toggle volume display (volume-only mode)
   const toggleVolume = () => {
@@ -356,7 +406,7 @@ export default function App() {
     });
   };
 
-  // Load previous chart data (Dhan API: exactly 90 days per request)
+  // Load previous chart data using the current interval's Yahoo lookback window.
   const loadOlderData = async (): Promise<void> => {
     console.log(`📊 🎯 Load Previous Chart clicked - earliestDate: ${earliestDate?.toISOString()}, isLoading: ${isLoadingOlder}, hasMore: ${hasMoreData}`);
 
@@ -367,7 +417,7 @@ export default function App() {
 
     setIsLoadingOlder(true);
     setIsLoadingPreviousData(true);
-    console.log(`📊 🚀 Loading previous 90 days before ${earliestDate.toISOString()}`);
+    console.log(`📊 🚀 Loading previous ${getTimeframeConfig(timeframe).days} days before ${earliestDate.toISOString()}`);
 
     try {
       const config = getChartConfig(timeframe);
@@ -379,12 +429,12 @@ export default function App() {
         return;
       }
 
-      // Dhan API pattern: fromDate = earliestDate - 90 days, toDate = earliestDate - 1 day
+      // Yahoo pattern: fromDate = earliestDate - configured days, toDate = earliestDate - 1 day
       const newToDate = new Date(earliestDate);
       newToDate.setDate(newToDate.getDate() - 1); // Don't overlap with existing data
 
       const newFromDate = new Date(newToDate);
-      newFromDate.setDate(newFromDate.getDate() - 90); // Exactly 90 days before
+      newFromDate.setDate(newFromDate.getDate() - config.days);
 
       // Check if we've gone too far back (limit to 2 years for performance)
       const twoYearsAgo = new Date();
@@ -397,9 +447,7 @@ export default function App() {
       }
 
       const body = {
-        securityId: symbol,
-        exchangeSegment: "IDX_I",
-        instrument: "INDEX",
+        symbol,
         interval: config.interval,
         oi: false,
         fromDate: formatDate(newFromDate),
@@ -414,6 +462,7 @@ export default function App() {
 
       const response = await axios.post(`${BACKEND}/api/intraday`, body);
       const data = response.data;
+      updateQuoteFromResponse(data);
 
       if (!data.timestamp || !Array.isArray(data.timestamp) || data.timestamp.length === 0) {
         console.log(`📜 No more historical data available for this period`);
@@ -501,7 +550,7 @@ export default function App() {
     console.log(`🔄 Current timeframe config:`, getTimeframeConfig(timeframe));
 
     try {
-      // For live updates, always use a reasonable date range (last 90 days for intraday, 5 years for historical)
+      // For live updates, use the configured Yahoo range for intraday and 5 years for historical.
       // Don't use the extended actualDateRange for refresh as it can be too large for the API
       const config = getChartConfig(timeframe);
 
@@ -511,10 +560,7 @@ export default function App() {
       if (config.endpoint === "historical") {
         // For 1D, 1W, 1M - use /historical endpoint for daily data
         const body = {
-          securityId: symbol,
-          exchangeSegment: "IDX_I",
-          instrument: "INDEX",
-          expiryCode: -2147483648,
+          symbol,
           oi: false,
           timeframe: timeframe, // Pass timeframe for aggregation
           fromDate: config.fromDate,
@@ -524,6 +570,7 @@ export default function App() {
         console.log(`🔄 Historical refresh request:`, body);
         const response = await axios.post(`${BACKEND}/api/historical`, body);
         const data = response.data;
+        updateQuoteFromResponse(data);
 
         if (data.timestamp && Array.isArray(data.timestamp) && data.timestamp.length > 0) {
           let refreshedCandles = data.timestamp.map((time: number, index: number) => ({
@@ -551,9 +598,7 @@ export default function App() {
       } else {
         // For intraday timeframes - use /intraday endpoint
         const body = {
-          securityId: symbol,
-          exchangeSegment: "IDX_I",
-          instrument: "INDEX",
+          symbol,
           interval: config.interval, // "1", "5", "60", "120"
           oi: false,
           fromDate: config.fromDate,
@@ -563,6 +608,7 @@ export default function App() {
         console.log(`🔄 Intraday refresh request:`, body);
         const response = await axios.post(`${BACKEND}/api/intraday`, body);
         const data = response.data;
+        updateQuoteFromResponse(data);
 
         if (data.timestamp && Array.isArray(data.timestamp) && data.timestamp.length > 0) {
           let refreshedCandles = data.timestamp.map((time: number, index: number) => ({
@@ -614,7 +660,7 @@ export default function App() {
 
         // Special handling for 60m timeframe errors
         if (timeframe === "60m" && error.response.status === 400) {
-          console.error(`🚨 60m timeframe error - this may indicate the Dhan API doesn't support 60-minute intervals`);
+          console.error(`🚨 60m timeframe error - Yahoo may be rejecting this interval or date range`);
           console.error(`🚨 Consider switching to a different timeframe or contact API provider`);
         }
       }
@@ -653,10 +699,7 @@ export default function App() {
         if (config.endpoint === "historical") {
           // Historical endpoint for 1D/1W/1M data (5 years)
           const body = {
-            securityId: symbol,
-            exchangeSegment: "IDX_I",
-            instrument: "INDEX",
-            expiryCode: -2147483648,
+            symbol,
             oi: false,
             timeframe: timeframe, // Pass timeframe for aggregation
             fromDate: config.fromDate,
@@ -668,13 +711,14 @@ export default function App() {
           if (!active) return;
 
           const data = response.data;
+          updateQuoteFromResponse(data);
 
           // Check if we got valid data
           if (!data.timestamp || !Array.isArray(data.timestamp)) {
-            throw new Error("Invalid data format received from Dhan API");
+            throw new Error("Invalid data format received from Yahoo API");
           }
 
-          // Process Dhan API response format (daily candles from /historical)
+          // Process Yahoo-compatible response format (daily candles from /historical)
           let candles = (data.timestamp || []).map((t: any, i: number) => ({
             time: Math.floor(Number(t)), // Convert scientific notation if needed
             open: Number(data.open[i]),
@@ -708,9 +752,7 @@ export default function App() {
         else if (config.endpoint === "intraday") {
           // Intraday endpoint for minute-based data
           const body = {
-            securityId: symbol,
-            exchangeSegment: "IDX_I",
-            instrument: "INDEX",
+            symbol,
             interval: config.interval, // "1", "5", "60", "120"
             oi: false,
             fromDate: config.fromDate,
@@ -722,13 +764,14 @@ export default function App() {
           if (!active) return;
 
           const data = response.data;
+          updateQuoteFromResponse(data);
 
           // Check if we got valid data
           if (!data.timestamp || !Array.isArray(data.timestamp)) {
-            throw new Error("Invalid data format received from Dhan API");
+            throw new Error("Invalid data format received from Yahoo API");
           }
 
-          // Process Dhan API response format with volume
+          // Process Yahoo-compatible response format with volume
           let candles = (data.timestamp || []).map((t: any, i: number) => ({
             time: Math.floor(Number(t)), // UNIX epoch seconds
             open: Number(data.open[i]),
@@ -867,11 +910,17 @@ export default function App() {
           </h3>
           <span style={{
             fontSize: isMobile ? "12px" : "14px",
-            color: "#22c55e",
+            color: priceColor,
             fontWeight: "500",
             whiteSpace: "nowrap"
           }}>
-            {isMobile ? "24,614.50" : "24,614.50 +124.50 (+0.51%)"}
+            {displayPrice === null
+              ? "Loading..."
+              : isMobile
+                ? formatPrice(displayPrice)
+                : priceChange === null
+                  ? formatPrice(displayPrice)
+                  : `${formatPrice(displayPrice)} ${formatSigned(priceChange)} (${formatSigned(priceChangePercent, "%")})`}
           </span>
         </div>
 
@@ -1089,7 +1138,7 @@ export default function App() {
                 textAlign: 'center'
               }}
             >
-              {isLoadingOlder ? (isMobile ? '⏳' : 'Loading...') : (isMobile ? '📥' : isTablet ? 'Load 90d' : 'Load Previous 90d')}
+              {isLoadingOlder ? (isMobile ? '⏳' : 'Loading...') : (isMobile ? '📥' : isTablet ? `Load ${getTimeframeConfig(timeframe).days}d` : `Load Previous ${getTimeframeConfig(timeframe).days}d`)}
             </button>
           )}
 
