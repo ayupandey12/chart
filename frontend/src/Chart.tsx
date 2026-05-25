@@ -399,16 +399,16 @@ export default function Chart({
         timeScale.setVisibleRange(visibleRange);
       }, 50);
       console.log(`📊 Live update: Preserved user's zoom and scroll position`);
-    } else if (!isLiveUpdate && !isLoadingPrevious && (!visibleRange || !chartRef.current)) {
-      // Initial load - auto-fit and scroll to latest
+    } else if (!isLiveUpdate && !isLoadingPrevious && !initialViewAppliedRef.current) {
+      // Initial load - keep recent intraday candles readable instead of squeezing all history.
       setTimeout(() => {
-        chartRef.current?.timeScale().fitContent();
-        chartRef.current?.timeScale().scrollToRealTime();
+        applyReadableLatestView(timeScale, formattedData);
+        initialViewAppliedRef.current = true;
       }, 100);
       console.log(`📊 Initial load: Auto-fitted chart to show all data`);
     }
 
-  }, [data]);
+  }, [data, timeframe, isLiveUpdate, isLoadingPrevious]);
 
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>

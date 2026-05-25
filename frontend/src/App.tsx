@@ -1224,6 +1224,7 @@ export default function App() {
             data={seriesData}
             height="100%"
             theme={theme}
+            timeframe={timeframe}
             isDrawingEnabled={isDrawingEnabled}
             drawingTool={currentDrawingTool}
             showVolume={showVolume}
