@@ -72,14 +72,17 @@ export default function Chart({
   const applyReadableLatestView = (timeScale: any, chartData: any[]) => {
     if (!timeScale || chartData.length === 0) return;
 
-    const visibleBars = Math.min(getInitialVisibleBars(timeframe), chartData.length);
+    const spacing = getBarSpacing(timeframe);
+    const viewportWidth = ref.current?.clientWidth || 900;
+    const visibleBarsByWidth = Math.max(40, Math.floor(viewportWidth / spacing));
+    const visibleBars = Math.min(getInitialVisibleBars(timeframe), visibleBarsByWidth, chartData.length);
     const lastIndex = chartData.length - 1;
     const firstIndex = Math.max(0, lastIndex - visibleBars + 1);
     const from = chartData[firstIndex]?.time;
     const to = chartData[lastIndex]?.time;
 
     timeScale.applyOptions({
-      barSpacing: getBarSpacing(timeframe),
+      barSpacing: spacing,
       minBarSpacing: 4,
       rightOffset: 8
     });
