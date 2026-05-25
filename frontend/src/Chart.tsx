@@ -40,7 +40,7 @@ export default function Chart({
   const getBarSpacing = (currentTimeframe: string) => {
     switch (currentTimeframe) {
       case "1m":
-        return 11;
+        return 24;
       case "5m":
         return 10;
       case "15m":
@@ -56,7 +56,7 @@ export default function Chart({
   const getInitialVisibleBars = (currentTimeframe: string) => {
     switch (currentTimeframe) {
       case "1m":
-        return 110;
+        return 40;
       case "5m":
         return 130;
       case "15m":
@@ -77,7 +77,7 @@ export default function Chart({
 
     const spacing = getBarSpacing(timeframe);
     const viewportWidth = ref.current?.clientWidth || 900;
-    const visibleBarsByWidth = Math.max(40, Math.floor(viewportWidth / spacing));
+    const visibleBarsByWidth = Math.max(20, Math.floor(viewportWidth / spacing));
     const visibleBars = Math.min(getInitialVisibleBars(timeframe), visibleBarsByWidth, validData.length);
     const lastIndex = validData.length - 1;
     const firstIndex = Math.max(0, lastIndex - visibleBars + 1);
@@ -86,13 +86,15 @@ export default function Chart({
 
     timeScale.applyOptions({
       barSpacing: spacing,
-      minBarSpacing: 4,
+      minBarSpacing: timeframe === "1m" ? 10 : 4,
       rightOffset: 8
     });
 
     if (Number.isFinite(from) && Number.isFinite(to) && firstIndex > 0) {
       timeScale.setVisibleRange({ from, to });
-      timeScale.scrollToRealTime();
+      if (timeframe !== "1m") {
+        timeScale.scrollToRealTime();
+      }
     } else {
       timeScale.fitContent();
     }
