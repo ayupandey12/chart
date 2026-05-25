@@ -6,6 +6,7 @@ export default function Chart({
   data = [],
   height = "100vh",
   theme = "dark",
+  timeframe = "5m",
   isDrawingEnabled = false,
   drawingTool = "trendline",
   onDrawingComplete,
@@ -19,6 +20,7 @@ export default function Chart({
   data?: any[],
   height?: string,
   theme?: "dark" | "light",
+  timeframe?: string,
   isDrawingEnabled?: boolean,
   drawingTool?: string,
   onDrawingComplete?: (drawing: any) => void,
@@ -31,7 +33,68 @@ export default function Chart({
 }) {
   const ref = useRef(null);
   const seriesRef = useRef(null);
+  const volumeSeriesRef = useRef(null);
   const chartRef = useRef(null);
+  const initialViewAppliedRef = useRef(false);
+
+  const getBarSpacing = (currentTimeframe: string) => {
+    switch (currentTimeframe) {
+      case "1m":
+        return 11;
+      case "5m":
+        return 10;
+      case "15m":
+      case "25m":
+        return 9;
+      case "60m":
+        return 8;
+      default:
+        return 7;
+    }
+  };
+
+  const getInitialVisibleBars = (currentTimeframe: string) => {
+    switch (currentTimeframe) {
+      case "1m":
+        return 110;
+      case "5m":
+        return 130;
+      case "15m":
+      case "25m":
+        return 150;
+      case "60m":
+        return 180;
+      default:
+        return 220;
+    }
+  };
+
+  const applyReadableLatestView = (timeScale: any, chartData: any[]) => {
+    if (!timeScale || chartData.length === 0) return;
+
+    const visibleBars = Math.min(getInitialVisibleBars(timeframe), chartData.length);
+    const lastIndex = chartData.length - 1;
+    const firstIndex = Math.max(0, lastIndex - visibleBars + 1);
+    const from = chartData[firstIndex]?.time;
+    const to = chartData[lastIndex]?.time;
+
+    timeScale.applyOptions({
+      barSpacing: getBarSpacing(timeframe),
+      minBarSpacing: 4,
+      rightOffset: 8
+    });
+
+    if (from && to && firstIndex > 0) {
+      timeScale.setVisibleRange({ from, to });
+      timeScale.scrollToRealTime();
+    } else {
+      timeScale.fitContent();
+    }
+  };
+
+  useEffect(() => {
+    initialViewAppliedRef.current = false;
+  }, [timeframe, volumeOnly]);
 
   useEffect(() => {
     if (!ref.current) return;
@@ -92,7 +155,10 @@ export default function Chart({
       timeScale: {
         borderVisible: false,
         timeVisible: true,
-        secondsVisible: false
+        secondsVisible: false,
+        barSpacing: getBarSpacing(timeframe),
+        minBarSpacing: 4,
+        rightOffset: 8
       },
       crosshair: {
         mode: 1, // Normal crosshair mode
@@ -152,9 +218,9 @@ export default function Chart({
     }
 
     // Create volume series if needed
-    let volumeSeriesRef = null;
+    volumeSeriesRef.current = null;
     if (showVolume && onVolumeSeriesReady) {
-      volumeSeriesRef = chart.addHistogramSeries({
+      volumeSeriesRef.current = chart.addHistogramSeries({
         color: themeConfig.upColor,
         priceFormat: {
           type: 'volume',
@@ -168,7 +234,7 @@ export default function Chart({
           bottom: 0,
         },
       });
-      onVolumeSeriesReady(volumeSeriesRef);
+      onVolumeSeriesReady(volumeSeriesRef.current);
     }
 
     // Restore data immediately after creating the chart
@@ -181,24 +247,29 @@ export default function Chart({
       }
 
       // Add volume data if volume series exists
-      if (volumeSeriesRef && data[0].volume !== undefined) {
+      if (volumeSeriesRef.current && data[0].volume !== undefined) {
         const volumeData = data.map(candle => ({
           time: candle.time,
           value: candle.volume || 0,
           color: candle.close >= candle.open ? themeConfig.upColor : themeConfig.downColor
         }));
-        volumeSeriesRef.setData(volumeData);
+        volumeSeriesRef.current.setData(volumeData);
         console.log(`📊 Added volume data: ${volumeData.length} bars (${volumeOnly ? 'volume-only' : 'with candles'})`);
       }
+      setTimeout(() => {
+        applyReadableLatestView(chart.timeScale(), data);
+        initialViewAppliedRef.current = true;
+      }, 100);
     }
 
     // Note: Removed automatic scroll detection - using manual button only
 
     return () => {
       resizeObserver.disconnect();
+      volumeSeriesRef.current = null;
       chart.remove();
     };
-  }, [height, showVolume, volumeOnly]); // Add volume dependencies to recreate chart
+  }, [height, showVolume, volumeOnly, timeframe]); // Add volume dependencies to recreate chart
 
   // Separate effect for theme changes - update existing chart instead of recreating
   useEffect(() => {
@@ -271,7 +342,7 @@ export default function Chart({
   }, [theme]);
 
   useEffect(() => {
-    if (!seriesRef.current || !data) return;
+    if ((!seriesRef.current && !volumeSeriesRef.current) || !data) return;
 
     console.log("📊 Chart updating with data points:", data.length);
 
@@ -280,17 +351,40 @@ export default function Chart({
       open: Number(c.open),
       high: Number(c.high),
       low: Number(c.low),
-      close: Number(c.close)
+      close: Number(c.close),
+      volume: Number(c.volume || 0)
     }));
 
     // Sort data by time to ensure proper order
     formattedData.sort((a, b) => a.time - b.time);
+    if (formattedData.length === 0) {
+      seriesRef.current?.setData([]);
+      volumeSeriesRef.current?.setData([]);
+      initialViewAppliedRef.current = false;
+      return;
+    }
 
     // Store current zoom and scroll position before updating data
     const timeScale = chartRef.current?.timeScale();
     const visibleRange = timeScale?.getVisibleRange();
 
-    seriesRef.current.setData(formattedData);
+    if (seriesRef.current) {
+      seriesRef.current.setData(formattedData.map(({ time, open, high, low, close }) => ({
+        time,
+        open,
+        high,
+        low,
+        close
+      })));
+    }
+
+    if (volumeSeriesRef.current) {
+      volumeSeriesRef.current.setData(formattedData.map((candle) => ({
+        time: candle.time,
+        value: candle.volume,
+        color: candle.close >= candle.open ? "#26a69a" : "#ef5350"
+      })));
+    }
 
     // Handle different update scenarios
     if (isLoadingPrevious && timeScale && visibleRange) {
