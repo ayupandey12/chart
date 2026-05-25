@@ -229,6 +229,7 @@ export default function App() {
   const [timeframe, setTimeframe] = useState("5m"); // Default 5-minute
   const [seriesData, setSeriesData] = useState<any[]>([]); // candlestick array
   const [quote, setQuote] = useState<any>(null);
+  const [dataError, setDataError] = useState("");
   const [socketConnected, setSocketConnected] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("light"); // Theme state - default to light
 
@@ -277,6 +278,10 @@ export default function App() {
       symbol: meta?.symbol || symbol,
       currency: meta?.currency || "INR"
     });
+  };
+
+  const getRequestErrorMessage = (error: any, fallback: string) => {
+    return error?.response?.data?.message || error?.message || fallback;
   };
 
   const latestCandle = seriesData.length > 0 ? seriesData[seriesData.length - 1] : null;
@@ -463,6 +468,7 @@ export default function App() {
       const response = await axios.post(`${BACKEND}/api/intraday`, body);
       const data = response.data;
       updateQuoteFromResponse(data);
+      setDataError("");
 
       if (!data.timestamp || !Array.isArray(data.timestamp) || data.timestamp.length === 0) {
         console.log(`📜 No more historical data available for this period`);
@@ -537,6 +543,7 @@ export default function App() {
 
     } catch (error) {
       console.error(`❌ Failed to load older data:`, error);
+      setDataError(`Could not load older ${timeframe} data: ${getRequestErrorMessage(error, "Yahoo request failed")}`);
       // Don't disable hasMoreData on error, allow retry
     } finally {
       setIsLoadingOlder(false);
@@ -571,6 +578,7 @@ export default function App() {
         const response = await axios.post(`${BACKEND}/api/historical`, body);
         const data = response.data;
         updateQuoteFromResponse(data);
+        setDataError("");
 
         if (data.timestamp && Array.isArray(data.timestamp) && data.timestamp.length > 0) {
           let refreshedCandles = data.timestamp.map((time: number, index: number) => ({
@@ -609,6 +617,7 @@ export default function App() {
         const response = await axios.post(`${BACKEND}/api/intraday`, body);
         const data = response.data;
         updateQuoteFromResponse(data);
+        setDataError("");
 
         if (data.timestamp && Array.isArray(data.timestamp) && data.timestamp.length > 0) {
           let refreshedCandles = data.timestamp.map((time: number, index: number) => ({
@@ -649,6 +658,7 @@ export default function App() {
       }
     } catch (error) {
       console.error(`🚨 Auto-refresh failed for ${timeframe}:`, error);
+      setDataError(`Live ${timeframe} update failed: ${getRequestErrorMessage(error, "Yahoo request failed")}. Retrying automatically.`);
       if (error.response) {
         console.error(`🚨 Response status: ${error.response.status}`);
         console.error(`🚨 Response data:`, error.response.data);

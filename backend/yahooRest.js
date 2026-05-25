@@ -1,8 +1,13 @@
 import axios from "axios";
 
-const YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
 const DEFAULT_YAHOO_SYMBOL = process.env.YAHOO_SYMBOL || "^NSEI";
 const REQUEST_TIMEOUT_MS = Number(process.env.YAHOO_REQUEST_TIMEOUT_MS || 15000);
+const REQUEST_RETRIES = Number(process.env.YAHOO_REQUEST_RETRIES || 2);
+const YAHOO_CHART_HOSTS = (process.env.YAHOO_CHART_HOSTS || "query1.finance.yahoo.com,query2.finance.yahoo.com")
+  .split(",")
+  .map((host) => host.trim())
+  .filter(Boolean);
+const responseCache = new Map();
 
 const SECURITY_ID_TO_YAHOO_SYMBOL = {
   "13": "^NSEI",
@@ -109,8 +114,16 @@ function resolveYahooSymbol(body = {}) {
   return SECURITY_ID_TO_YAHOO_SYMBOL[String(requested).toUpperCase()] || String(requested);
 }
 
-async function fetchYahooChart({ symbol, interval, fromSec, toSec }) {
-  const url = `${YAHOO_CHART_BASE_URL}/${encodeURIComponent(symbol)}`;
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableNetworkError(error) {
+  return ["ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ETIMEDOUT", "ECONNABORTED"].includes(error?.code);
+}
+
+async function fetchYahooChartFromHost({ host, symbol, interval, fromSec, toSec }) {
+  const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}`;
 
   const response = await axios.get(url, {
     params: {
@@ -138,10 +151,46 @@ async function fetchYahooChart({ symbol, interval, fromSec, toSec }) {
 
   const result = chart?.result?.[0];
   if (!result) {
-    return { candles: [], meta: { symbol } };
+    return { candles: [], meta: { symbol, yahooHost: host } };
   }
 
-  return normalizeYahooResult(result, symbol);
+  const normalized = normalizeYahooResult(result, symbol);
+  return {
+    ...normalized,
+    meta: {
+      ...normalized.meta,
+      yahooHost: host
+    }
+  };
+}
+
+async function fetchYahooChart({ symbol, interval, fromSec, toSec }) {
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= REQUEST_RETRIES; attempt += 1) {
+    for (const host of YAHOO_CHART_HOSTS) {
+      try {
+        return await fetchYahooChartFromHost({ host, symbol, interval, fromSec, toSec });
+      } catch (error) {
+        lastError = error;
+        const retryable = isRetryableNetworkError(error) || error.status === 429 || error.status >= 500;
+        console.warn(
+          `Yahoo chart request failed (${host}, attempt ${attempt + 1}/${REQUEST_RETRIES + 1}):`,
+          error.details || error.message
+        );
+
+        if (!retryable) {
+          throw error;
+        }
+      }
+    }
+
+    if (attempt < REQUEST_RETRIES) {
+      await wait(300 * (attempt + 1));
+    }
+  }
+
+  throw lastError || new Error("Yahoo Finance chart request failed");
 }
 
 function normalizeYahooResult(result, fallbackSymbol) {
@@ -252,6 +301,31 @@ function candlesToResponse(candles, meta = {}) {
   };
 }
 
+function getCacheKey({ symbol, interval, fromSec, toSec, extra = "" }) {
+  return `${symbol}|${interval}|${fromSec}|${toSec}|${extra}`;
+}
+
+function setCachedResponse(key, response) {
+  responseCache.set(key, {
+    savedAt: Date.now(),
+    response
+  });
+}
+
+function getCachedResponse(key) {
+  const cached = responseCache.get(key);
+  if (!cached) return null;
+
+  return {
+    ...cached.response,
+    meta: {
+      ...cached.response.meta,
+      servedFromCache: true,
+      cachedAt: new Date(cached.savedAt).toISOString()
+    }
+  };
+}
+
 async function fetchYahooChartChunked({ symbol, interval, fromSec, toSec, maxChunkDays }) {
   const maxChunkSeconds = maxChunkDays * 86400;
   const chunks = [];
@@ -265,20 +339,46 @@ async function fetchYahooChartChunked({ symbol, interval, fromSec, toSec, maxChu
 
   const candles = [];
   let latestMeta = { provider: "Yahoo Finance", symbol };
+  const failedChunks = [];
 
   for (const chunk of chunks) {
-    const result = await fetchYahooChart({
-      symbol,
-      interval,
-      fromSec: chunk.fromSec,
-      toSec: chunk.toSec
-    });
+    try {
+      const result = await fetchYahooChart({
+        symbol,
+        interval,
+        fromSec: chunk.fromSec,
+        toSec: chunk.toSec
+      });
 
-    candles.push(...result.candles);
-    latestMeta = { ...latestMeta, ...result.meta };
+      candles.push(...result.candles);
+      latestMeta = { ...latestMeta, ...result.meta };
+    } catch (error) {
+      failedChunks.push({
+        from: new Date(chunk.fromSec * 1000).toISOString(),
+        to: new Date(chunk.toSec * 1000).toISOString(),
+        message: error.message
+      });
+
+      console.warn(
+        `Skipping failed Yahoo chunk for ${symbol} ${interval}: ` +
+        `${new Date(chunk.fromSec * 1000).toISOString()} to ${new Date(chunk.toSec * 1000).toISOString()}`
+      );
+    }
   }
 
-  return { candles: dedupeAndSortCandles(candles), meta: latestMeta };
+  if (candles.length === 0 && failedChunks.length > 0) {
+    const error = new Error(`Yahoo Finance failed for all ${failedChunks.length} requested chunk(s)`);
+    error.details = failedChunks;
+    throw error;
+  }
+
+  return {
+    candles: dedupeAndSortCandles(candles),
+    meta: {
+      ...latestMeta,
+      failedChunks
+    }
+  };
 }
 
 export async function fetchIntraday({ body }) {
@@ -304,28 +404,50 @@ export async function fetchIntraday({ body }) {
     return emptyResponse(baseMeta);
   }
 
+  const cacheKey = getCacheKey({
+    symbol,
+    interval: requestedInterval,
+    fromSec: period.fromSec,
+    toSec: period.toSec,
+    extra: config.aggregateMinutes || ""
+  });
+
   console.log(
     `Fetching Yahoo intraday ${symbol}: ${requestedInterval}m via ${config.yahooInterval}, ` +
     `${new Date(period.fromSec * 1000).toISOString()} to ${new Date(period.toSec * 1000).toISOString()}`
   );
 
-  const result = await fetchYahooChartChunked({
-    symbol,
-    interval: config.yahooInterval,
-    fromSec: period.fromSec,
-    toSec: period.toSec,
-    maxChunkDays: config.maxChunkDays
-  });
+  let result;
+  try {
+    result = await fetchYahooChartChunked({
+      symbol,
+      interval: config.yahooInterval,
+      fromSec: period.fromSec,
+      toSec: period.toSec,
+      maxChunkDays: config.maxChunkDays
+    });
+  } catch (error) {
+    const cached = getCachedResponse(cacheKey);
+    if (cached) {
+      console.warn(`Serving cached Yahoo intraday response for ${symbol} ${requestedInterval}m`);
+      return cached;
+    }
+
+    throw error;
+  }
 
   const candles = config.aggregateMinutes
     ? aggregateCandlesByMinutes(result.candles, config.aggregateMinutes)
     : result.candles;
 
-  return candlesToResponse(candles, {
+  const response = candlesToResponse(candles, {
     ...baseMeta,
     ...result.meta,
     returnedInterval: config.aggregateMinutes ? `${config.aggregateMinutes}m` : config.yahooInterval
   });
+
+  setCachedResponse(cacheKey, response);
+  return response;
 }
 
 export async function fetchHistorical({ body }) {
@@ -346,18 +468,33 @@ export async function fetchHistorical({ body }) {
     `${new Date(fromSec * 1000).toISOString()} to ${new Date(toSec * 1000).toISOString()}`
   );
 
-  const result = await fetchYahooChart({
-    symbol,
-    interval: "1d",
-    fromSec,
-    toSec
-  });
+  const cacheKey = getCacheKey({ symbol, interval: "1d", fromSec, toSec, extra: body.timeframe || "1D" });
+  let result;
+  try {
+    result = await fetchYahooChart({
+      symbol,
+      interval: "1d",
+      fromSec,
+      toSec
+    });
+  } catch (error) {
+    const cached = getCachedResponse(cacheKey);
+    if (cached) {
+      console.warn(`Serving cached Yahoo historical response for ${symbol}`);
+      return cached;
+    }
 
-  return candlesToResponse(result.candles, {
+    throw error;
+  }
+
+  const response = candlesToResponse(result.candles, {
     ...result.meta,
     requestedInterval: body.timeframe || "1D",
     returnedInterval: "1d"
   });
+
+  setCachedResponse(cacheKey, response);
+  return response;
 }
 
 export async function fetchQuote({ body = {} } = {}) {
