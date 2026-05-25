@@ -15,9 +15,9 @@ function formatDate(date: Date): string {
 // Timeframe options (Yahoo Finance limits + 5-year historical data)
 const timeframes = [
   { label: "1m", value: "1m", interval: "1", days: 30, endpoint: "intraday" },
-  { label: "5m", value: "5m", interval: "5", days: 60, endpoint: "intraday" },
-  { label: "15m", value: "15m", interval: "15", days: 60, endpoint: "intraday" },
-  { label: "25m", value: "25m", interval: "25", days: 60, endpoint: "intraday" },
+  { label: "5m", value: "5m", interval: "5", days: 30, endpoint: "intraday" },
+  { label: "15m", value: "15m", interval: "15", days: 30, endpoint: "intraday" },
+  { label: "25m", value: "25m", interval: "25", days: 30, endpoint: "intraday" },
   { label: "60m", value: "60m", interval: "60", days: 90, endpoint: "intraday" },
   { label: "1D", value: "1D", interval: "1D", days: 1825, endpoint: "historical" }, // 5 years
   { label: "1W", value: "1W", interval: "1W", days: 1825, endpoint: "historical" }, // 5 years
@@ -1238,7 +1238,7 @@ export default function App() {
             isDrawingEnabled={isDrawingEnabled}
             drawingTool={currentDrawingTool}
             showVolume={showVolume}
-            volumeOnly={showVolume} // Volume-only mode when volume is enabled
+            volumeOnly={false}
             isLiveUpdate={isLiveUpdate} // Preserve zoom/scroll on live updates
             isLoadingPrevious={isLoadingPreviousData} // Preserve view when loading previous data
             onDrawingComplete={(drawing) => {

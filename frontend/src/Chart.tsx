@@ -70,16 +70,19 @@ export default function Chart({
   };
 
   const applyReadableLatestView = (timeScale: any, chartData: any[]) => {
-    if (!timeScale || chartData.length === 0) return;
+    if (!timeScale || !Array.isArray(chartData) || chartData.length === 0) return;
+
+    const validData = chartData.filter((candle) => Number.isFinite(Number(candle?.time)));
+    if (validData.length === 0) return;
 
     const spacing = getBarSpacing(timeframe);
     const viewportWidth = ref.current?.clientWidth || 900;
     const visibleBarsByWidth = Math.max(40, Math.floor(viewportWidth / spacing));
-    const visibleBars = Math.min(getInitialVisibleBars(timeframe), visibleBarsByWidth, chartData.length);
-    const lastIndex = chartData.length - 1;
+    const visibleBars = Math.min(getInitialVisibleBars(timeframe), visibleBarsByWidth, validData.length);
+    const lastIndex = validData.length - 1;
     const firstIndex = Math.max(0, lastIndex - visibleBars + 1);
-    const from = chartData[firstIndex]?.time;
-    const to = chartData[lastIndex]?.time;
+    const from = Number(validData[firstIndex]?.time);
+    const to = Number(validData[lastIndex]?.time);
 
     timeScale.applyOptions({
       barSpacing: spacing,
@@ -87,7 +90,7 @@ export default function Chart({
       rightOffset: 8
     });
 
-    if (from && to && firstIndex > 0) {
+    if (Number.isFinite(from) && Number.isFinite(to) && firstIndex > 0) {
       timeScale.setVisibleRange({ from, to });
       timeScale.scrollToRealTime();
     } else {
