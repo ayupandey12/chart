@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import Chart from "./Chart.jsx";
 import DrawingToolsButton from "./DrawingToolsButton.jsx";
 import IndicatorsDropdown from "./IndicatorsDropdown.jsx";
-import io from "socket.io-client";
 import axios from "axios";
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
@@ -15,10 +14,10 @@ function formatDate(date: Date): string {
 
 // Timeframe options (Dhan API limits + 5-year historical data)
 const timeframes = [
-  { label: "1m", value: "1m", interval: "1", days: 90, endpoint: "intraday" },
-  { label: "5m", value: "5m", interval: "5", days: 90, endpoint: "intraday" },
-  { label: "15m", value: "15m", interval: "15", days: 90, endpoint: "intraday" },
-  { label: "25m", value: "25m", interval: "25", days: 90, endpoint: "intraday" },
+  { label: "1m", value: "1m", interval: "1", days: 30, endpoint: "intraday" },
+  { label: "5m", value: "5m", interval: "5", days: 60, endpoint: "intraday" },
+  { label: "15m", value: "15m", interval: "15", days: 60, endpoint: "intraday" },
+  { label: "25m", value: "25m", interval: "25", days: 60, endpoint: "intraday" },
   { label: "60m", value: "60m", interval: "60", days: 90, endpoint: "intraday" },
   { label: "1D", value: "1D", interval: "1D", days: 1825, endpoint: "historical" }, // 5 years
   { label: "1W", value: "1W", interval: "1W", days: 1825, endpoint: "historical" }, // 5 years
@@ -43,7 +42,7 @@ function getChartConfig(timeframe: string) {
   // For intraday: always use exactly 90 days (Dhan API limit)
   // For historical: use 5 years for 1D, 1W, 1M
   if (config.endpoint === "intraday") {
-    fromDate.setDate(today.getDate() - 90);
+    fromDate.setDate(today.getDate() - config.days);
   } else {
     // Historical data: 5 years back
     fromDate.setFullYear(today.getFullYear() - 5);

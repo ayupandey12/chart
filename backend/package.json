@@ -1,12 +1,12 @@
 {
-  "name": "dhan-litecharts-backend",
+  "name": "yahoo-litecharts-backend",
   "version": "1.0.0",
   "type": "module",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "test-dhan": "node test-dhan-api.js"
+    "test-yahoo": "node test-yahoo-api.js"
   },
   "dependencies": {
     "axios": "^1.11.0",
